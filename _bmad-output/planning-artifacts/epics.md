@@ -1,5 +1,5 @@
 ---
-stepsCompleted: [1, 2]
+stepsCompleted: [1, 2, 3, 4]
 inputDocuments: 
   - _bmad-output/planning-artifacts/spike-prd.md
   - _bmad-output/planning-artifacts/architecture.md
@@ -104,3 +104,91 @@ So that I have a clean internal data structure for reconciliation.
 - **Then** an array of event objects is returned
 - **And** each object contains at least a `UID`, `summary` (title), `start` (date), and `end` (date)
 - **And** all properties are mapped to an internal `camelCase` interface.
+
+## Epic 2: Core Task Reconciliation & Ghost Tasks
+
+The "Brain" of the project. This enables users to see their calendar events as tasks in Asana with full CRUD support using the iCal UID.
+
+### Story 2.1: Asana Adapter & External-ID Anchor
+
+As a Developer,
+I want to implement an Asana adapter that fetches existing tasks and creates new ones with a unique `external_id`,
+So that I can identify which tasks belong to the sync.
+
+**Acceptance Criteria:**
+
+- **Given** a valid Asana PAT and Project GID in `.env`
+- **When** I call the Asana adapter `fetchTasks` method
+- **Then** it returns all tasks in the project including their `external_id` (UID)
+- **And** when I call `createTask`, it creates a new task with the iCal UID in the `external_id` field.
+
+### Story 2.2: The "Smart Diff" Reconciliation Loop
+
+As a Sync Engine,
+I want to compare the fresh iCal feed against existing Asana tasks to identify New, Updated, and Missing entries,
+So that I can execute the correct CRUD operations.
+
+**Acceptance Criteria:**
+
+- **Given** an array of iCal events and an array of existing Asana tasks
+- **When** the reconciliation engine runs
+- **Then** it identifies UIDs in iCal but not in Asana as **NEW** (Create)
+- **And** it identifies UIDs in Asana but not in iCal as **MISSING** (Delete)
+- **And** it identifies UIDs in both as **EXISTING**, checking for secondary property changes (Update).
+
+### Story 2.3: Operational Journaling & Delta Reporting
+
+As a System Administrator,
+I want every reconciliation action to be logged to a local `journal.csv`,
+So that I can audit and debug the sync operations.
+
+**Acceptance Criteria:**
+
+- **Given** a finished reconciliation cycle
+- **When** any Create/Update/Delete action occurs
+- **Then** a row is appended to `journal.csv` containing `Timestamp`, `UID`, `Action`, and `Result` (Success/Fail)
+- **And** the total count of changes is printed to the console as a summary.
+
+## Epic 3: Hardening & Drift Protection
+
+Adds the "Safety Gates" and manual override handling. This enables users to trust the automation at scale and maintain manual control in Asana.
+
+### Story 3.1: Bulk Deletion Safety Gate
+
+As a System Administrator,
+I want the sync loop to halt if a large percentage of tasks would be deleted,
+So that a partial iCal feed fetch doesn't accidentally purge my Asana project.
+
+**Acceptance Criteria:**
+
+- **Given** a reconciliation result that identifies **Delete** actions
+- **When** the number of deletions exceeds the configured threshold (e.g., 50% of the project)
+- **Then** the sync engine halts BEFORE calling the Asana API
+- **And** a "Safety Threshold Breached" error is logged to `journal.csv`.
+
+### Story 3.2: Manual Override (Drift) Protection
+
+As an Asana User,
+I want to be able to mark a task as "Manual" so the sync engine stops updating it,
+So that I can refine calendar events in Asana without my changes being overwritten.
+
+**Acceptance Criteria:**
+
+- **Given** an Asana task with a `Sync-Status` custom field set to "Manual"
+- **When** the sync engine identifies an **Update** or **Delete** action for that UID
+- **Then** the engine skips the operation for that specific task
+- **And** the skip is logged to `journal.csv` as "Manual Override Detected."
+
+### Story 3.3: Production Build & Cron Preparation
+
+As a Developer,
+I want to package the sync engine for unattended execution,
+So that it can run on a schedule without manual intervention.
+
+**Acceptance Criteria:**
+
+- **Given** a completed and tested sync engine
+- **When** I run the production build command (`tsc`)
+- **Then** the source is transpiled to a clean `dist/` directory
+- **And** I can execute the entry point using `node dist/main.js`
+- **And** the script uses environment variables from the system or a production `.env`.
